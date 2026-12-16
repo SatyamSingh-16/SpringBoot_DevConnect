@@ -31,3 +31,8 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Local Config & Env ###
+.env
+application-local.properties
+src/main/resources/application-local.properties

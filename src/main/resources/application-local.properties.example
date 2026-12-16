@@ -1,0 +1,5 @@
+# Copy this file to application-local.properties (which is gitignored)
+# and run with: ./mvnw spring-boot:run -Dspring-boot.run.profiles=local
+spring.datasource.url=jdbc:postgresql://localhost:5432/devconnectc
+spring.datasource.username=devconnect_c
+spring.datasource.password=REPLACE_WITH_LOCAL_PASSWORD
