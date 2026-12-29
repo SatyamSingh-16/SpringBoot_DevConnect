@@ -1,17 +1,23 @@
 package edu.sst.campusequipmentlending.service;
 
 import edu.sst.campusequipmentlending.dto.EquipmentItemCreateRequest;
+import edu.sst.campusequipmentlending.dto.EquipmentItemPageResponse;
 import edu.sst.campusequipmentlending.dto.EquipmentItemPatchRequest;
 import edu.sst.campusequipmentlending.dto.EquipmentItemReplaceRequest;
 import edu.sst.campusequipmentlending.dto.EquipmentItemResponse;
 import edu.sst.campusequipmentlending.entity.EquipmentItem;
 import edu.sst.campusequipmentlending.entity.LendingDeskProfile;
+import edu.sst.campusequipmentlending.exception.EquipmentItemNotFoundException;
+import edu.sst.campusequipmentlending.exception.InvalidRequestException;
+import edu.sst.campusequipmentlending.exception.LendingDeskProfileNotFoundException;
 import edu.sst.campusequipmentlending.repository.EquipmentItemRepository;
 import edu.sst.campusequipmentlending.repository.LendingDeskProfileRepository;
-import org.springframework.http.HttpStatus;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -35,10 +41,10 @@ public class EquipmentItemService {
     @Transactional
     public EquipmentItemResponse create(EquipmentItemCreateRequest request) {
         if (request == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Request body is required");
+            throw new InvalidRequestException("Request body is required");
         }
-        String assetName = requireNonBlank(request.getAssetName(), "assetName");
-        String description = requireNonBlank(request.getDescription(), "description");
+        String assetName = validateText(request.getAssetName(), "assetName", 2, 100);
+        String description = validateText(request.getDescription(), "description", 5, 1000);
         List<String> categories = normalizeTags(request.getCategories());
         LendingDeskProfile owner = getOwnerOrThrow(request.getOwnerId());
 
@@ -52,10 +58,9 @@ public class EquipmentItemService {
     }
 
     @Transactional(readOnly = true)
-    public List<EquipmentItemResponse> findAll() {
-        return equipmentItemRepository.findAll().stream()
-                .map(this::toResponse)
-                .toList();
+    public EquipmentItemPageResponse findAll(int page, int size) {
+        Pageable pageable = buildPageable(page, size);
+        return toPageResponse(equipmentItemRepository.findAll(pageable));
     }
 
     @Transactional(readOnly = true)
@@ -66,12 +71,12 @@ public class EquipmentItemService {
     @Transactional
     public EquipmentItemResponse replace(Long id, EquipmentItemReplaceRequest request) {
         if (request == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Request body is required");
+            throw new InvalidRequestException("Request body is required");
         }
         EquipmentItem existing = getItemOrThrow(id);
 
-        String assetName = requireNonBlank(request.getAssetName(), "assetName");
-        String description = requireNonBlank(request.getDescription(), "description");
+        String assetName = validateText(request.getAssetName(), "assetName", 2, 100);
+        String description = validateText(request.getDescription(), "description", 5, 1000);
         List<String> categories = normalizeTags(request.getCategories());
         LendingDeskProfile owner = getOwnerOrThrow(request.getOwnerId());
 
@@ -86,15 +91,15 @@ public class EquipmentItemService {
     @Transactional
     public EquipmentItemResponse patch(Long id, EquipmentItemPatchRequest request) {
         if (request == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Request body is required");
+            throw new InvalidRequestException("Request body is required");
         }
         EquipmentItem existing = getItemOrThrow(id);
 
         if (request.hasProvided("assetName")) {
-            existing.setAssetName(requireNonBlank(request.getAssetName(), "assetName"));
+            existing.setAssetName(validateText(request.getAssetName(), "assetName", 2, 100));
         }
         if (request.hasProvided("description")) {
-            existing.setDescription(requireNonBlank(request.getDescription(), "description"));
+            existing.setDescription(validateText(request.getDescription(), "description", 5, 1000));
         }
         if (request.hasProvided("categories")) {
             existing.setCategories(normalizeTags(request.getCategories()));
@@ -107,58 +112,86 @@ public class EquipmentItemService {
     }
 
     @Transactional(readOnly = true)
-    public List<EquipmentItemResponse> searchByTag(String tag) {
-        String cleanedTag = requireNonBlank(tag, "tag");
-        return equipmentItemRepository.findDistinctByTag(cleanedTag).stream()
-                .map(this::toResponse)
-                .toList();
+    public EquipmentItemPageResponse searchByTag(String tag, int page, int size) {
+        String cleanedTag = validateText(tag, "tag", 1, 40);
+        Pageable pageable = buildPageable(page, size);
+        return toPageResponse(equipmentItemRepository.findDistinctByTag(cleanedTag, pageable));
     }
 
     @Transactional(readOnly = true)
-    public List<EquipmentItemResponse> findByOwnerId(Long ownerId) {
+    public EquipmentItemPageResponse findByOwnerId(Long ownerId, int page, int size) {
         getOwnerOrThrow(ownerId);
-        return equipmentItemRepository.findByOwner_Id(ownerId).stream()
-                .map(this::toResponse)
-                .toList();
+        Pageable pageable = buildPageable(page, size);
+        return toPageResponse(equipmentItemRepository.findByOwner_Id(ownerId, pageable));
     }
 
     private EquipmentItem getItemOrThrow(Long id) {
         if (id == null || id <= 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "id must be positive");
+            throw new InvalidRequestException("id must be a positive integer");
         }
         return equipmentItemRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Equipment item not found: " + id));
+                .orElseThrow(() -> new EquipmentItemNotFoundException("Equipment item not found: " + id));
     }
 
     private LendingDeskProfile getOwnerOrThrow(Long ownerId) {
         if (ownerId == null || ownerId <= 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ownerId must be positive");
+            throw new InvalidRequestException("ownerId must be a positive integer");
         }
         return profileRepository.findById(ownerId)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Owning lending desk profile not found: " + ownerId));
+                .orElseThrow(() -> new LendingDeskProfileNotFoundException(
+                        "Owning lending desk profile not found: " + ownerId));
     }
 
-    private String requireNonBlank(String value, String fieldName) {
-        if (value == null || value.trim().isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, fieldName + " must not be blank");
+    private Pageable buildPageable(int page, int size) {
+        if (page < 0) {
+            throw new InvalidRequestException("page must be at least 0");
         }
-        return value.trim();
+        if (size < 1 || size > 100) {
+            throw new InvalidRequestException("size must be between 1 and 100");
+        }
+        return PageRequest.of(page, size, Sort.by(Sort.Direction.ASC, "id"));
+    }
+
+    private String validateText(String value, String fieldName, int min, int max) {
+        if (value == null || value.trim().isEmpty()) {
+            throw new InvalidRequestException(fieldName + " must not be null or blank");
+        }
+        String trimmed = value.trim();
+        if (trimmed.length() < min || trimmed.length() > max) {
+            throw new InvalidRequestException(
+                    fieldName + " must be between " + min + " and " + max + " characters");
+        }
+        return trimmed;
     }
 
     private List<String> normalizeTags(List<String> tags) {
         if (tags == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "categories must not be null");
+            throw new InvalidRequestException("categories must not be null");
+        }
+        if (tags.size() > 10) {
+            throw new InvalidRequestException("categories must contain at most 10 tags");
         }
         Set<String> deduped = new LinkedHashSet<>();
         for (String tag : tags) {
-            if (tag == null || tag.trim().isEmpty()) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Category tags must not be blank");
-            }
-            deduped.add(tag.trim());
+            deduped.add(validateText(tag, "categories tag", 1, 40));
         }
         return new ArrayList<>(deduped);
+    }
+
+    private EquipmentItemPageResponse toPageResponse(Page<EquipmentItem> pageResult) {
+        List<EquipmentItemResponse> content = pageResult.getContent().stream()
+                .map(this::toResponse)
+                .toList();
+        boolean noMatches = pageResult.getTotalElements() == 0;
+        return new EquipmentItemPageResponse(
+                content,
+                pageResult.getNumber(),
+                pageResult.getSize(),
+                pageResult.getTotalElements(),
+                pageResult.getTotalPages(),
+                noMatches || pageResult.isFirst(),
+                noMatches || pageResult.isLast()
+        );
     }
 
     private EquipmentItemResponse toResponse(EquipmentItem item) {

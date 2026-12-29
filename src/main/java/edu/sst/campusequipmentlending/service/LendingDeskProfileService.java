@@ -1,15 +1,22 @@
 package edu.sst.campusequipmentlending.service;
 
 import edu.sst.campusequipmentlending.dto.LendingDeskProfileCreateRequest;
+import edu.sst.campusequipmentlending.dto.LendingDeskProfilePageResponse;
 import edu.sst.campusequipmentlending.dto.LendingDeskProfilePatchRequest;
 import edu.sst.campusequipmentlending.dto.LendingDeskProfileReplaceRequest;
 import edu.sst.campusequipmentlending.dto.LendingDeskProfileResponse;
 import edu.sst.campusequipmentlending.entity.LendingDeskProfile;
+import edu.sst.campusequipmentlending.exception.DuplicateLendingDeskProfileEmailException;
+import edu.sst.campusequipmentlending.exception.InvalidRequestException;
+import edu.sst.campusequipmentlending.exception.LendingDeskProfileNotFoundException;
 import edu.sst.campusequipmentlending.repository.LendingDeskProfileRepository;
-import org.springframework.http.HttpStatus;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -29,12 +36,12 @@ public class LendingDeskProfileService {
     @Transactional
     public LendingDeskProfileResponse create(LendingDeskProfileCreateRequest request) {
         if (request == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Request body is required");
+            throw new InvalidRequestException("Request body is required");
         }
-        String deskName = requireNonBlank(request.getDeskName(), "deskName");
-        String email = requireValidEmail(request.getEmail());
-        String summary = requireNonBlank(request.getEquipmentSummary(), "equipmentSummary");
-        List<String> categories = normalizeTags(request.getSupportedCategories(), true);
+        String deskName = validateText(request.getDeskName(), "deskName", 2, 100);
+        String email = validateEmail(request.getEmail());
+        String summary = validateText(request.getEquipmentSummary(), "equipmentSummary", 5, 1000);
+        List<String> categories = normalizeTags(request.getSupportedCategories());
 
         checkEmailUnique(email, null);
 
@@ -44,14 +51,13 @@ public class LendingDeskProfileService {
         profile.setEquipmentSummary(summary);
         profile.setSupportedCategories(categories);
 
-        return toResponse(profileRepository.saveAndFlush(profile));
+        return toResponse(saveProfileTranslatingConflict(profile));
     }
 
     @Transactional(readOnly = true)
-    public List<LendingDeskProfileResponse> findAll() {
-        return profileRepository.findAll().stream()
-                .map(this::toResponse)
-                .toList();
+    public LendingDeskProfilePageResponse findAll(int page, int size) {
+        Pageable pageable = buildPageable(page, size);
+        return toPageResponse(profileRepository.findAll(pageable));
     }
 
     @Transactional(readOnly = true)
@@ -62,14 +68,14 @@ public class LendingDeskProfileService {
     @Transactional
     public LendingDeskProfileResponse replace(Long id, LendingDeskProfileReplaceRequest request) {
         if (request == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Request body is required");
+            throw new InvalidRequestException("Request body is required");
         }
         LendingDeskProfile existing = getProfileOrThrow(id);
 
-        String deskName = requireNonBlank(request.getDeskName(), "deskName");
-        String email = requireValidEmail(request.getEmail());
-        String summary = requireNonBlank(request.getEquipmentSummary(), "equipmentSummary");
-        List<String> categories = normalizeTags(request.getSupportedCategories(), true);
+        String deskName = validateText(request.getDeskName(), "deskName", 2, 100);
+        String email = validateEmail(request.getEmail());
+        String summary = validateText(request.getEquipmentSummary(), "equipmentSummary", 5, 1000);
+        List<String> categories = normalizeTags(request.getSupportedCategories());
 
         checkEmailUnique(email, id);
 
@@ -78,89 +84,128 @@ public class LendingDeskProfileService {
         existing.setEquipmentSummary(summary);
         existing.setSupportedCategories(categories);
 
-        return toResponse(profileRepository.saveAndFlush(existing));
+        return toResponse(saveProfileTranslatingConflict(existing));
     }
 
     @Transactional
     public LendingDeskProfileResponse patch(Long id, LendingDeskProfilePatchRequest request) {
         if (request == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Request body is required");
+            throw new InvalidRequestException("Request body is required");
         }
         LendingDeskProfile existing = getProfileOrThrow(id);
 
         if (request.hasProvided("deskName")) {
-            existing.setDeskName(requireNonBlank(request.getDeskName(), "deskName"));
+            existing.setDeskName(validateText(request.getDeskName(), "deskName", 2, 100));
         }
         if (request.hasProvided("email")) {
-            String email = requireValidEmail(request.getEmail());
+            String email = validateEmail(request.getEmail());
             checkEmailUnique(email, id);
             existing.setEmail(email);
         }
         if (request.hasProvided("equipmentSummary")) {
-            existing.setEquipmentSummary(requireNonBlank(request.getEquipmentSummary(), "equipmentSummary"));
+            existing.setEquipmentSummary(validateText(request.getEquipmentSummary(), "equipmentSummary", 5, 1000));
         }
         if (request.hasProvided("supportedCategories")) {
-            existing.setSupportedCategories(normalizeTags(request.getSupportedCategories(), true));
+            existing.setSupportedCategories(normalizeTags(request.getSupportedCategories()));
         }
 
-        return toResponse(profileRepository.saveAndFlush(existing));
+        return toResponse(saveProfileTranslatingConflict(existing));
     }
 
     @Transactional(readOnly = true)
-    public List<LendingDeskProfileResponse> searchByTag(String tag) {
-        String cleanedTag = requireNonBlank(tag, "tag");
-        return profileRepository.findDistinctByTag(cleanedTag).stream()
-                .map(this::toResponse)
-                .toList();
+    public LendingDeskProfilePageResponse searchByTag(String tag, int page, int size) {
+        String cleanedTag = validateText(tag, "tag", 1, 40);
+        Pageable pageable = buildPageable(page, size);
+        return toPageResponse(profileRepository.findDistinctByTag(cleanedTag, pageable));
+    }
+
+    private LendingDeskProfile saveProfileTranslatingConflict(LendingDeskProfile profile) {
+        try {
+            return profileRepository.saveAndFlush(profile);
+        } catch (DataIntegrityViolationException ex) {
+            throw new DuplicateLendingDeskProfileEmailException(
+                    "Contact email already belongs to another profile");
+        }
     }
 
     private LendingDeskProfile getProfileOrThrow(Long id) {
         if (id == null || id <= 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "id must be positive");
+            throw new InvalidRequestException("id must be a positive integer");
         }
         return profileRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Lending desk profile not found: " + id));
+                .orElseThrow(() -> new LendingDeskProfileNotFoundException(
+                        "Lending desk profile not found: " + id));
     }
 
     private void checkEmailUnique(String email, Long currentId) {
         Optional<LendingDeskProfile> existing = profileRepository.findByEmailIgnoreCase(email);
         if (existing.isPresent() && !existing.get().getId().equals(currentId)) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT, "Contact email already belongs to another profile");
+            throw new DuplicateLendingDeskProfileEmailException(
+                    "Contact email already belongs to another profile");
         }
     }
 
-    private String requireNonBlank(String value, String fieldName) {
+    private Pageable buildPageable(int page, int size) {
+        if (page < 0) {
+            throw new InvalidRequestException("page must be at least 0");
+        }
+        if (size < 1 || size > 100) {
+            throw new InvalidRequestException("size must be between 1 and 100");
+        }
+        return PageRequest.of(page, size, Sort.by(Sort.Direction.ASC, "id"));
+    }
+
+    private String validateText(String value, String fieldName, int min, int max) {
         if (value == null || value.trim().isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, fieldName + " must not be blank");
+            throw new InvalidRequestException(fieldName + " must not be null or blank");
         }
-        return value.trim();
+        String trimmed = value.trim();
+        if (trimmed.length() < min || trimmed.length() > max) {
+            throw new InvalidRequestException(
+                    fieldName + " must be between " + min + " and " + max + " characters");
+        }
+        return trimmed;
     }
 
-    private String requireValidEmail(String email) {
-        String cleaned = requireNonBlank(email, "email");
-        if (!cleaned.contains("@") || cleaned.startsWith("@") || cleaned.endsWith("@")) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "email must be a valid email address");
+    private String validateEmail(String email) {
+        if (email == null || email.trim().isEmpty()) {
+            throw new InvalidRequestException("email must not be null or blank");
         }
-        return cleaned;
+        String trimmed = email.trim();
+        if (trimmed.length() > 254 || !trimmed.contains("@") || trimmed.startsWith("@") || trimmed.endsWith("@")) {
+            throw new InvalidRequestException("email must be a valid email address");
+        }
+        return trimmed;
     }
 
-    private List<String> normalizeTags(List<String> tags, boolean required) {
+    private List<String> normalizeTags(List<String> tags) {
         if (tags == null) {
-            if (required) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "supportedCategories must not be null");
-            }
-            return new ArrayList<>();
+            throw new InvalidRequestException("supportedCategories must not be null");
+        }
+        if (tags.size() > 10) {
+            throw new InvalidRequestException("supportedCategories must contain at most 10 tags");
         }
         Set<String> deduped = new LinkedHashSet<>();
         for (String tag : tags) {
-            if (tag == null || tag.trim().isEmpty()) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Category tags must not be blank");
-            }
-            deduped.add(tag.trim());
+            deduped.add(validateText(tag, "supportedCategories tag", 1, 40));
         }
         return new ArrayList<>(deduped);
+    }
+
+    private LendingDeskProfilePageResponse toPageResponse(Page<LendingDeskProfile> pageResult) {
+        List<LendingDeskProfileResponse> content = pageResult.getContent().stream()
+                .map(this::toResponse)
+                .toList();
+        boolean noMatches = pageResult.getTotalElements() == 0;
+        return new LendingDeskProfilePageResponse(
+                content,
+                pageResult.getNumber(),
+                pageResult.getSize(),
+                pageResult.getTotalElements(),
+                pageResult.getTotalPages(),
+                noMatches || pageResult.isFirst(),
+                noMatches || pageResult.isLast()
+        );
     }
 
     private LendingDeskProfileResponse toResponse(LendingDeskProfile profile) {
