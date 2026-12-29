@@ -1,5 +1,9 @@
 package edu.sst.campusequipmentlending.dto;
 
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -8,9 +12,17 @@ public class EquipmentItemPatchRequest {
 
     private final Set<String> providedFields = new HashSet<>();
 
+    @Size(min = 2, max = 100, message = "assetName must be between 2 and 100 characters")
     private String assetName;
+
+    @Size(min = 5, max = 1000, message = "description must be between 5 and 1000 characters")
     private String description;
-    private List<String> categories;
+
+    @Size(max = 10, message = "categories must contain at most 10 tags")
+    private List<@NotBlank(message = "Category tag must not be blank")
+            @Size(min = 1, max = 40, message = "Category tag must be between 1 and 40 characters") String> categories;
+
+    @Positive(message = "ownerId must be a positive integer")
     private Long ownerId;
 
     public EquipmentItemPatchRequest() {}
@@ -24,7 +36,7 @@ public class EquipmentItemPatchRequest {
     }
 
     public void setAssetName(String assetName) {
-        this.assetName = assetName;
+        this.assetName = assetName == null ? null : assetName.trim();
         this.providedFields.add("assetName");
     }
 
@@ -33,7 +45,7 @@ public class EquipmentItemPatchRequest {
     }
 
     public void setDescription(String description) {
-        this.description = description;
+        this.description = description == null ? null : description.trim();
         this.providedFields.add("description");
     }
 
@@ -42,7 +54,9 @@ public class EquipmentItemPatchRequest {
     }
 
     public void setCategories(List<String> categories) {
-        this.categories = categories;
+        this.categories = categories == null
+                ? null
+                : categories.stream().map(tag -> tag == null ? null : tag.trim()).toList();
         this.providedFields.add("categories");
     }
 
