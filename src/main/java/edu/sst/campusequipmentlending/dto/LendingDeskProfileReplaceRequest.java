@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+import java.util.ArrayList;
 import java.util.List;
 
 public class LendingDeskProfileReplaceRequest {
@@ -58,8 +59,14 @@ public class LendingDeskProfileReplaceRequest {
     }
 
     public void setSupportedCategories(List<String> supportedCategories) {
-        this.supportedCategories = supportedCategories == null
-                ? null
-                : supportedCategories.stream().map(tag -> tag == null ? null : tag.trim()).toList();
+        if (supportedCategories == null) {
+            this.supportedCategories = null;
+            return;
+        }
+        List<String> trimmed = new ArrayList<>();
+        for (String tag : supportedCategories) {
+            trimmed.add(tag == null ? null : tag.trim());
+        }
+        this.supportedCategories = trimmed;
     }
 }

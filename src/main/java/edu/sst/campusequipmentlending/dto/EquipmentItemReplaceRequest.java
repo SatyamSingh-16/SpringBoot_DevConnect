@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 
+import java.util.ArrayList;
 import java.util.List;
 
 public class EquipmentItemReplaceRequest {
@@ -49,9 +50,15 @@ public class EquipmentItemReplaceRequest {
     }
 
     public void setCategories(List<String> categories) {
-        this.categories = categories == null
-                ? null
-                : categories.stream().map(tag -> tag == null ? null : tag.trim()).toList();
+        if (categories == null) {
+            this.categories = null;
+            return;
+        }
+        List<String> trimmed = new ArrayList<>();
+        for (String tag : categories) {
+            trimmed.add(tag == null ? null : tag.trim());
+        }
+        this.categories = trimmed;
     }
 
     public Long getOwnerId() {

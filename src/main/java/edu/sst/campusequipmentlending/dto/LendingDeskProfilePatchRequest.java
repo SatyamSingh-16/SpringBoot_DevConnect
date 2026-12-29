@@ -4,6 +4,7 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -64,9 +65,15 @@ public class LendingDeskProfilePatchRequest {
     }
 
     public void setSupportedCategories(List<String> supportedCategories) {
-        this.supportedCategories = supportedCategories == null
-                ? null
-                : supportedCategories.stream().map(tag -> tag == null ? null : tag.trim()).toList();
+        if (supportedCategories == null) {
+            this.supportedCategories = null;
+        } else {
+            List<String> trimmed = new ArrayList<>();
+            for (String tag : supportedCategories) {
+                trimmed.add(tag == null ? null : tag.trim());
+            }
+            this.supportedCategories = trimmed;
+        }
         this.providedFields.add("supportedCategories");
     }
 }

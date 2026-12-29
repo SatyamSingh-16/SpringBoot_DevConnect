@@ -6,10 +6,12 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.MessageSourceResolvable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
+import org.springframework.validation.method.ParameterValidationResult;
 import org.springframework.web.ErrorResponseException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -21,7 +23,7 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
-import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.Map;
 
 @RestControllerAdvice
@@ -34,7 +36,7 @@ public class GlobalExceptionHandler {
             LendingDeskProfileNotFoundException ex,
             HttpServletRequest request
     ) {
-        return buildResponse(HttpStatus.NOT_FOUND, ex.getMessage(), request, null);
+        return createErrorResponse(HttpStatus.NOT_FOUND, ex.getMessage(), request, new HashMap<>());
     }
 
     @ExceptionHandler(EquipmentItemNotFoundException.class)
@@ -42,7 +44,7 @@ public class GlobalExceptionHandler {
             EquipmentItemNotFoundException ex,
             HttpServletRequest request
     ) {
-        return buildResponse(HttpStatus.NOT_FOUND, ex.getMessage(), request, null);
+        return createErrorResponse(HttpStatus.NOT_FOUND, ex.getMessage(), request, new HashMap<>());
     }
 
     @ExceptionHandler(DuplicateLendingDeskProfileEmailException.class)
@@ -50,7 +52,7 @@ public class GlobalExceptionHandler {
             DuplicateLendingDeskProfileEmailException ex,
             HttpServletRequest request
     ) {
-        return buildResponse(HttpStatus.CONFLICT, ex.getMessage(), request, null);
+        return createErrorResponse(HttpStatus.CONFLICT, ex.getMessage(), request, new HashMap<>());
     }
 
     @ExceptionHandler(InvalidRequestException.class)
@@ -58,7 +60,7 @@ public class GlobalExceptionHandler {
             InvalidRequestException ex,
             HttpServletRequest request
     ) {
-        return buildResponse(HttpStatus.BAD_REQUEST, ex.getMessage(), request, null);
+        return createErrorResponse(HttpStatus.BAD_REQUEST, ex.getMessage(), request, new HashMap<>());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -66,11 +68,11 @@ public class GlobalExceptionHandler {
             MethodArgumentNotValidException ex,
             HttpServletRequest request
     ) {
-        Map<String, String> fieldErrors = new LinkedHashMap<>();
+        Map<String, String> fieldErrors = new HashMap<>();
         for (FieldError fieldError : ex.getBindingResult().getFieldErrors()) {
             fieldErrors.putIfAbsent(fieldError.getField(), fieldError.getDefaultMessage());
         }
-        return buildResponse(HttpStatus.BAD_REQUEST, "Validation failed", request, fieldErrors);
+        return createErrorResponse(HttpStatus.BAD_REQUEST, "Validation failed", request, fieldErrors);
     }
 
     @ExceptionHandler({ConstraintViolationException.class, HandlerMethodValidationException.class})
@@ -78,22 +80,26 @@ public class GlobalExceptionHandler {
             Exception ex,
             HttpServletRequest request
     ) {
-        Map<String, String> paramErrors = new LinkedHashMap<>();
+        Map<String, String> paramErrors = new HashMap<>();
+
         if (ex instanceof ConstraintViolationException cve) {
             for (ConstraintViolation<?> violation : cve.getConstraintViolations()) {
                 String path = violation.getPropertyPath().toString();
-                String paramName = path.contains(".") ? path.substring(path.lastIndexOf('.') + 1) : path;
-                paramErrors.putIfAbsent(paramName, violation.getMessage());
+                int lastDot = path.lastIndexOf('.');
+                String name = lastDot >= 0 ? path.substring(lastDot + 1) : path;
+                paramErrors.putIfAbsent(name, violation.getMessage());
             }
         } else if (ex instanceof HandlerMethodValidationException hmve) {
-            hmve.getParameterValidationResults().forEach(result -> {
+            for (ParameterValidationResult result : hmve.getParameterValidationResults()) {
                 String paramName = result.getMethodParameter().getParameterName();
                 String key = paramName != null ? paramName : "parameter";
-                result.getResolvableErrors().forEach(err ->
-                        paramErrors.putIfAbsent(key, err.getDefaultMessage()));
-            });
+                for (MessageSourceResolvable error : result.getResolvableErrors()) {
+                    paramErrors.putIfAbsent(key, error.getDefaultMessage());
+                }
+            }
         }
-        return buildResponse(HttpStatus.BAD_REQUEST, "Invalid request parameter", request, paramErrors);
+
+        return createErrorResponse(HttpStatus.BAD_REQUEST, "Invalid request parameter", request, paramErrors);
     }
 
     @ExceptionHandler({
@@ -105,45 +111,59 @@ public class GlobalExceptionHandler {
             Exception ex,
             HttpServletRequest request
     ) {
-        Map<String, String> errors = new LinkedHashMap<>();
+        Map<String, String> errors = new HashMap<>();
         String message = "Malformed request";
+
         if (ex instanceof HttpMessageNotReadableException) {
             message = "Malformed or unreadable JSON request body";
         } else if (ex instanceof MethodArgumentTypeMismatchException mismatch) {
             message = "Invalid value for parameter '" + mismatch.getName() + "'";
-            errors.put(mismatch.getName(), "Expected type " +
-                    (mismatch.getRequiredType() != null ? mismatch.getRequiredType().getSimpleName() : "valid value"));
+            String expected = mismatch.getRequiredType() != null
+                    ? mismatch.getRequiredType().getSimpleName()
+                    : "valid value";
+            errors.put(mismatch.getName(), "Expected " + expected);
         } else if (ex instanceof MissingServletRequestParameterException missing) {
             message = "Missing required parameter '" + missing.getParameterName() + "'";
             errors.put(missing.getParameterName(), "Parameter is required");
         }
-        return buildResponse(HttpStatus.BAD_REQUEST, message, request, errors);
+
+        return createErrorResponse(HttpStatus.BAD_REQUEST, message, request, errors);
     }
 
-    @ExceptionHandler({
-            HttpRequestMethodNotSupportedException.class,
-            HttpMediaTypeNotSupportedException.class,
-            NoResourceFoundException.class,
-            ErrorResponseException.class
-    })
-    public ResponseEntity<ErrorResponse> handleFrameworkHttpException(
-            Exception ex,
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> handleMethodNotSupported(
+            HttpRequestMethodNotSupportedException ex,
             HttpServletRequest request
     ) {
-        HttpStatus status = HttpStatus.BAD_REQUEST;
-        if (ex instanceof HttpRequestMethodNotSupportedException) {
-            status = HttpStatus.METHOD_NOT_ALLOWED;
-        } else if (ex instanceof HttpMediaTypeNotSupportedException) {
-            status = HttpStatus.UNSUPPORTED_MEDIA_TYPE;
-        } else if (ex instanceof NoResourceFoundException) {
-            status = HttpStatus.NOT_FOUND;
-        } else if (ex instanceof ErrorResponseException ere) {
-            HttpStatus resolved = HttpStatus.resolve(ere.getStatusCode().value());
-            if (resolved != null) {
-                status = resolved;
-            }
+        return createErrorResponse(HttpStatus.METHOD_NOT_ALLOWED, ex.getMessage(), request, new HashMap<>());
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> handleMediaTypeNotSupported(
+            HttpMediaTypeNotSupportedException ex,
+            HttpServletRequest request
+    ) {
+        return createErrorResponse(HttpStatus.UNSUPPORTED_MEDIA_TYPE, ex.getMessage(), request, new HashMap<>());
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ErrorResponse> handleNoResourceFound(
+            NoResourceFoundException ex,
+            HttpServletRequest request
+    ) {
+        return createErrorResponse(HttpStatus.NOT_FOUND, ex.getMessage(), request, new HashMap<>());
+    }
+
+    @ExceptionHandler(ErrorResponseException.class)
+    public ResponseEntity<ErrorResponse> handleSpringErrorResponse(
+            ErrorResponseException ex,
+            HttpServletRequest request
+    ) {
+        HttpStatus status = HttpStatus.resolve(ex.getStatusCode().value());
+        if (status == null) {
+            status = HttpStatus.BAD_REQUEST;
         }
-        return buildResponse(status, ex.getMessage(), request, null);
+        return createErrorResponse(status, ex.getMessage(), request, new HashMap<>());
     }
 
     @ExceptionHandler(Exception.class)
@@ -151,22 +171,17 @@ public class GlobalExceptionHandler {
             Exception ex,
             HttpServletRequest request
     ) {
-        log.error("Unhandled exception on {} {}", request.getMethod(), request.getRequestURI(), ex);
-        return buildResponse(HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error", request, null);
+        log.error("Unexpected error for {} {}", request.getMethod(), request.getRequestURI(), ex);
+        return createErrorResponse(HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error", request, new HashMap<>());
     }
 
-    private ResponseEntity<ErrorResponse> buildResponse(
+    private ResponseEntity<ErrorResponse> createErrorResponse(
             HttpStatus status,
             String message,
             HttpServletRequest request,
             Map<String, String> errors
     ) {
-        ErrorResponse body = new ErrorResponse(
-                status.value(),
-                message,
-                request.getRequestURI(),
-                errors != null ? errors : new LinkedHashMap<>()
-        );
+        ErrorResponse body = new ErrorResponse(status.value(), message, request.getRequestURI(), errors);
         return ResponseEntity.status(status).body(body);
     }
 }

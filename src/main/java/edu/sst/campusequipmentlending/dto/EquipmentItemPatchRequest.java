@@ -4,6 +4,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -54,9 +55,15 @@ public class EquipmentItemPatchRequest {
     }
 
     public void setCategories(List<String> categories) {
-        this.categories = categories == null
-                ? null
-                : categories.stream().map(tag -> tag == null ? null : tag.trim()).toList();
+        if (categories == null) {
+            this.categories = null;
+        } else {
+            List<String> trimmed = new ArrayList<>();
+            for (String tag : categories) {
+                trimmed.add(tag == null ? null : tag.trim());
+            }
+            this.categories = trimmed;
+        }
         this.providedFields.add("categories");
     }
 
