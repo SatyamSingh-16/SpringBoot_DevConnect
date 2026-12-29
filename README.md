@@ -14,7 +14,7 @@ CREATE DATABASE campusequipmentlending;
 
 2. Set DB connection env vars (passwords are not stored in `application.properties`):
 - `DB_URL` (default: `jdbc:postgresql://localhost:5432/campusequipmentlending`)
-- `DB_USERNAME` (default: `devconnect_c`)
+- `DB_USERNAME` (default: `campus_user`)
 - `DB_PASSWORD`
 
 You can also copy `src/main/resources/application-local.properties.example` to `src/main/resources/application-local.properties` and run with the `local` profile.
