@@ -35,188 +35,148 @@ public class LendingDeskProfileService {
 
     @Transactional
     public LendingDeskProfileResponse create(LendingDeskProfileCreateRequest request) {
-        if (request == null) {
-            throw new InvalidRequestException("Request body is required");
-        }
-        String deskName = validateText(request.getDeskName(), "deskName", 2, 100);
-        String email = validateEmail(request.getEmail());
-        String summary = validateText(request.getEquipmentSummary(), "equipmentSummary", 5, 1000);
-        List<String> categories = normalizeTags(request.getSupportedCategories());
-
-        checkEmailUnique(email, null);
+        String email = request.getEmail().trim();
+        ensureEmailAvailable(email, null);
 
         LendingDeskProfile profile = new LendingDeskProfile();
-        profile.setDeskName(deskName);
+        profile.setDeskName(request.getDeskName().trim());
         profile.setEmail(email);
-        profile.setEquipmentSummary(summary);
-        profile.setSupportedCategories(categories);
+        profile.setEquipmentSummary(request.getEquipmentSummary().trim());
+        profile.setSupportedCategories(cleanTags(request.getSupportedCategories()));
 
-        return toResponse(saveProfileTranslatingConflict(profile));
+        return mapToResponse(saveProfile(profile));
     }
 
     @Transactional(readOnly = true)
     public LendingDeskProfilePageResponse findAll(int page, int size) {
-        Pageable pageable = buildPageable(page, size);
-        return toPageResponse(profileRepository.findAll(pageable));
+        Pageable pageable = PageRequest.of(page, size, Sort.by("id").ascending());
+        return mapToPageResponse(profileRepository.findAll(pageable));
     }
 
     @Transactional(readOnly = true)
     public LendingDeskProfileResponse findById(Long id) {
-        return toResponse(getProfileOrThrow(id));
+        return mapToResponse(findProfileOrThrow(id));
     }
 
     @Transactional
     public LendingDeskProfileResponse replace(Long id, LendingDeskProfileReplaceRequest request) {
-        if (request == null) {
-            throw new InvalidRequestException("Request body is required");
-        }
-        LendingDeskProfile existing = getProfileOrThrow(id);
+        LendingDeskProfile profile = findProfileOrThrow(id);
+        String email = request.getEmail().trim();
+        ensureEmailAvailable(email, id);
 
-        String deskName = validateText(request.getDeskName(), "deskName", 2, 100);
-        String email = validateEmail(request.getEmail());
-        String summary = validateText(request.getEquipmentSummary(), "equipmentSummary", 5, 1000);
-        List<String> categories = normalizeTags(request.getSupportedCategories());
+        profile.setDeskName(request.getDeskName().trim());
+        profile.setEmail(email);
+        profile.setEquipmentSummary(request.getEquipmentSummary().trim());
+        profile.setSupportedCategories(cleanTags(request.getSupportedCategories()));
 
-        checkEmailUnique(email, id);
-
-        existing.setDeskName(deskName);
-        existing.setEmail(email);
-        existing.setEquipmentSummary(summary);
-        existing.setSupportedCategories(categories);
-
-        return toResponse(saveProfileTranslatingConflict(existing));
+        return mapToResponse(saveProfile(profile));
     }
 
     @Transactional
     public LendingDeskProfileResponse patch(Long id, LendingDeskProfilePatchRequest request) {
-        if (request == null) {
-            throw new InvalidRequestException("Request body is required");
-        }
-        LendingDeskProfile existing = getProfileOrThrow(id);
+        LendingDeskProfile profile = findProfileOrThrow(id);
 
+        // PATCH only updates fields that were actually sent in the JSON body
         if (request.hasProvided("deskName")) {
-            existing.setDeskName(validateText(request.getDeskName(), "deskName", 2, 100));
+            if (request.getDeskName() == null) {
+                throw new InvalidRequestException("deskName must not be null");
+            }
+            profile.setDeskName(request.getDeskName().trim());
         }
         if (request.hasProvided("email")) {
-            String email = validateEmail(request.getEmail());
-            checkEmailUnique(email, id);
-            existing.setEmail(email);
+            if (request.getEmail() == null) {
+                throw new InvalidRequestException("email must not be null");
+            }
+            String email = request.getEmail().trim();
+            ensureEmailAvailable(email, id);
+            profile.setEmail(email);
         }
         if (request.hasProvided("equipmentSummary")) {
-            existing.setEquipmentSummary(validateText(request.getEquipmentSummary(), "equipmentSummary", 5, 1000));
+            if (request.getEquipmentSummary() == null) {
+                throw new InvalidRequestException("equipmentSummary must not be null");
+            }
+            profile.setEquipmentSummary(request.getEquipmentSummary().trim());
         }
         if (request.hasProvided("supportedCategories")) {
-            existing.setSupportedCategories(normalizeTags(request.getSupportedCategories()));
+            if (request.getSupportedCategories() == null) {
+                throw new InvalidRequestException("supportedCategories must not be null");
+            }
+            profile.setSupportedCategories(cleanTags(request.getSupportedCategories()));
         }
 
-        return toResponse(saveProfileTranslatingConflict(existing));
+        return mapToResponse(saveProfile(profile));
     }
 
     @Transactional(readOnly = true)
     public LendingDeskProfilePageResponse searchByTag(String tag, int page, int size) {
-        String cleanedTag = validateText(tag, "tag", 1, 40);
-        Pageable pageable = buildPageable(page, size);
-        return toPageResponse(profileRepository.findDistinctByTag(cleanedTag, pageable));
+        if (tag == null || tag.trim().isEmpty()) {
+            throw new InvalidRequestException("tag must not be blank");
+        }
+        String trimmedTag = tag.trim();
+        if (trimmedTag.length() > 40) {
+            throw new InvalidRequestException("tag must be at most 40 characters");
+        }
+        Pageable pageable = PageRequest.of(page, size, Sort.by("id").ascending());
+        return mapToPageResponse(profileRepository.findDistinctByTag(trimmedTag, pageable));
     }
 
-    private LendingDeskProfile saveProfileTranslatingConflict(LendingDeskProfile profile) {
+    private LendingDeskProfile findProfileOrThrow(Long id) {
+        return profileRepository.findById(id)
+                .orElseThrow(() -> new LendingDeskProfileNotFoundException("Lending desk profile not found: " + id));
+    }
+
+    private void ensureEmailAvailable(String email, Long currentProfileId) {
+        Optional<LendingDeskProfile> existing = profileRepository.findByEmailIgnoreCase(email);
+        if (existing.isPresent() && !existing.get().getId().equals(currentProfileId)) {
+            throw new DuplicateLendingDeskProfileEmailException("Contact email already belongs to another profile");
+        }
+    }
+
+    private LendingDeskProfile saveProfile(LendingDeskProfile profile) {
         try {
             return profileRepository.saveAndFlush(profile);
         } catch (DataIntegrityViolationException ex) {
-            throw new DuplicateLendingDeskProfileEmailException(
-                    "Contact email already belongs to another profile");
+            throw new DuplicateLendingDeskProfileEmailException("Contact email already belongs to another profile");
         }
     }
 
-    private LendingDeskProfile getProfileOrThrow(Long id) {
-        if (id == null || id <= 0) {
-            throw new InvalidRequestException("id must be a positive integer");
-        }
-        return profileRepository.findById(id)
-                .orElseThrow(() -> new LendingDeskProfileNotFoundException(
-                        "Lending desk profile not found: " + id));
-    }
-
-    private void checkEmailUnique(String email, Long currentId) {
-        Optional<LendingDeskProfile> existing = profileRepository.findByEmailIgnoreCase(email);
-        if (existing.isPresent() && !existing.get().getId().equals(currentId)) {
-            throw new DuplicateLendingDeskProfileEmailException(
-                    "Contact email already belongs to another profile");
-        }
-    }
-
-    private Pageable buildPageable(int page, int size) {
-        if (page < 0) {
-            throw new InvalidRequestException("page must be at least 0");
-        }
-        if (size < 1 || size > 100) {
-            throw new InvalidRequestException("size must be between 1 and 100");
-        }
-        return PageRequest.of(page, size, Sort.by(Sort.Direction.ASC, "id"));
-    }
-
-    private String validateText(String value, String fieldName, int min, int max) {
-        if (value == null || value.trim().isEmpty()) {
-            throw new InvalidRequestException(fieldName + " must not be null or blank");
-        }
-        String trimmed = value.trim();
-        if (trimmed.length() < min || trimmed.length() > max) {
-            throw new InvalidRequestException(
-                    fieldName + " must be between " + min + " and " + max + " characters");
-        }
-        return trimmed;
-    }
-
-    private String validateEmail(String email) {
-        if (email == null || email.trim().isEmpty()) {
-            throw new InvalidRequestException("email must not be null or blank");
-        }
-        String trimmed = email.trim();
-        if (trimmed.length() > 254 || !trimmed.contains("@") || trimmed.startsWith("@") || trimmed.endsWith("@")) {
-            throw new InvalidRequestException("email must be a valid email address");
-        }
-        return trimmed;
-    }
-
-    private List<String> normalizeTags(List<String> tags) {
-        if (tags == null) {
-            throw new InvalidRequestException("supportedCategories must not be null");
-        }
-        if (tags.size() > 10) {
-            throw new InvalidRequestException("supportedCategories must contain at most 10 tags");
-        }
-        Set<String> deduped = new LinkedHashSet<>();
+    // keep tag order and drop duplicates
+    private List<String> cleanTags(List<String> tags) {
+        Set<String> unique = new LinkedHashSet<>();
         for (String tag : tags) {
-            deduped.add(validateText(tag, "supportedCategories tag", 1, 40));
+            unique.add(tag.trim());
         }
-        return new ArrayList<>(deduped);
+        return new ArrayList<>(unique);
     }
 
-    private LendingDeskProfilePageResponse toPageResponse(Page<LendingDeskProfile> pageResult) {
-        List<LendingDeskProfileResponse> content = pageResult.getContent().stream()
-                .map(this::toResponse)
-                .toList();
-        boolean noMatches = pageResult.getTotalElements() == 0;
+    private LendingDeskProfilePageResponse mapToPageResponse(Page<LendingDeskProfile> pageResult) {
+        List<LendingDeskProfileResponse> items = new ArrayList<>();
+        for (LendingDeskProfile profile : pageResult.getContent()) {
+            items.add(mapToResponse(profile));
+        }
+
+        // both first and last should be true when there are 0 matching records
+        boolean emptyResult = pageResult.getTotalElements() == 0;
         return new LendingDeskProfilePageResponse(
-                content,
+                items,
                 pageResult.getNumber(),
                 pageResult.getSize(),
                 pageResult.getTotalElements(),
                 pageResult.getTotalPages(),
-                noMatches || pageResult.isFirst(),
-                noMatches || pageResult.isLast()
+                emptyResult || pageResult.isFirst(),
+                emptyResult || pageResult.isLast()
         );
     }
 
-    private LendingDeskProfileResponse toResponse(LendingDeskProfile profile) {
-        LendingDeskProfileResponse response = new LendingDeskProfileResponse();
-        response.setId(profile.getId());
-        response.setDeskName(profile.getDeskName());
-        response.setEmail(profile.getEmail());
-        response.setEquipmentSummary(profile.getEquipmentSummary());
-        response.setSupportedCategories(new ArrayList<>(profile.getSupportedCategories()));
-        response.setCreatedAt(profile.getCreatedAt());
-        response.setUpdatedAt(profile.getUpdatedAt());
-        return response;
+    private LendingDeskProfileResponse mapToResponse(LendingDeskProfile profile) {
+        LendingDeskProfileResponse res = new LendingDeskProfileResponse();
+        res.setId(profile.getId());
+        res.setDeskName(profile.getDeskName());
+        res.setEmail(profile.getEmail());
+        res.setEquipmentSummary(profile.getEquipmentSummary());
+        res.setSupportedCategories(new ArrayList<>(profile.getSupportedCategories()));
+        res.setCreatedAt(profile.getCreatedAt());
+        res.setUpdatedAt(profile.getUpdatedAt());
+        return res;
     }
 }
