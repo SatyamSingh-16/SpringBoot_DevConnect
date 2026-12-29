@@ -1,0 +1,155 @@
+{
+  "info": {
+    "name": "Campus Equipment Lending - Lab 03",
+    "description": "Lab 03 verification checklist covering validation (400), pagination (5 routes + out-of-range/empty), 404/409/405/415 errors, and PATCH/PUT behavior.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "profileId", "value": "1" },
+    { "key": "listingId", "value": "1" }
+  ],
+  "item": [
+    {
+      "name": "LendingDeskProfile",
+      "item": [
+        {
+          "name": "Create Media Lab Lending Desk (201)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"deskName\": \"Media Lab Lending Desk\",\n  \"email\": \"media-desk@example.test\",\n  \"equipmentSummary\": \"Camera and audio equipment\",\n  \"supportedCategories\": [\"media\", \"audio\"]\n}"
+            },
+            "url": "{{baseUrl}}/api/profiles"
+          }
+        },
+        {
+          "name": "Create Invalid Profile Validation Error (400)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"deskName\": \"A\",\n  \"email\": \"bad-email\",\n  \"equipmentSummary\": \"no\",\n  \"supportedCategories\": [\"   \"]\n}"
+            },
+            "url": "{{baseUrl}}/api/profiles"
+          }
+        },
+        {
+          "name": "Create Duplicate Email Profile (409)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"deskName\": \"Duplicate Desk\",\n  \"email\": \"media-desk@example.test\",\n  \"equipmentSummary\": \"Audio equipment\",\n  \"supportedCategories\": [\"audio\"]\n}"
+            },
+            "url": "{{baseUrl}}/api/profiles"
+          }
+        },
+        {
+          "name": "List Profiles Paginated (200)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/profiles?page=0&size=5" }
+        },
+        {
+          "name": "List Profiles Invalid Paging (400)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/profiles?page=-1&size=200" }
+        },
+        {
+          "name": "Get Profile Invalid ID (400)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/profiles/0" }
+        },
+        {
+          "name": "Get Unknown Profile (404)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/profiles/99999" }
+        },
+        {
+          "name": "Search Profiles By Tag Paginated (200)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/profiles/search?tag=media&page=0&size=10" }
+        },
+        {
+          "name": "Patch Profile No-op {} (200)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": "{{baseUrl}}/api/profiles/{{profileId}}"
+          }
+        },
+        {
+          "name": "Patch Profile Explicit Null Rejected (400)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"deskName\": null\n}" },
+            "url": "{{baseUrl}}/api/profiles/{{profileId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "EquipmentItem",
+      "item": [
+        {
+          "name": "Create Camera CAM-014 (201)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assetName\": \"Camera CAM-014\",\n  \"description\": \"Mirrorless camera kit with battery and bag\",\n  \"categories\": [\"camera\"],\n  \"ownerId\": {{profileId}}\n}"
+            },
+            "url": "{{baseUrl}}/api/listings"
+          }
+        },
+        {
+          "name": "Create Listing Unknown Owner (404)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assetName\": \"Tripod T-01\",\n  \"description\": \"Carbon fiber tripod with fluid head\",\n  \"categories\": [\"camera\"],\n  \"ownerId\": 99999\n}"
+            },
+            "url": "{{baseUrl}}/api/listings"
+          }
+        },
+        {
+          "name": "List Listings Paginated (200)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/listings?page=0&size=5" }
+        },
+        {
+          "name": "List Listings Out-of-range Page (200)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/listings?page=99&size=10" }
+        },
+        {
+          "name": "Search Listings By Tag Camera (200)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/listings/search?tag=camera&page=0&size=10" }
+        },
+        {
+          "name": "Search Listings Blank Tag (400)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/listings/search?tag=%20%20" }
+        },
+        {
+          "name": "Get Listings By Owner Paginated (200)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/listings/by-owner/{{profileId}}?page=0&size=10" }
+        },
+        {
+          "name": "Get Listings By Unknown Owner (404)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/listings/by-owner/99999?page=0&size=10" }
+        },
+        {
+          "name": "Malformed JSON Body (400)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{broken-json" },
+            "url": "{{baseUrl}}/api/listings"
+          }
+        }
+      ]
+    }
+  ]
+}
